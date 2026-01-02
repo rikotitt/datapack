@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Mario Game</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: Arial;
+  background: #5c94fc;
+}
+
+#menu, #pause {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  color: white;
+  z-index: 10;
+}
+
+#pause { display: none; }
+
+button {
+  padding: 14px 30px;
+  font-size: 22px;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  margin: 10px;
+}
+
+canvas { display: none; }
+
+.controls {
+  position: fixed;
+  bottom: 20px;
+  width: 100%;
+  display: none;
+  justify-content: space-between;
+  padding: 0 20px;
+  z-index: 5;
+}
+.controls button {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  font-size: 24px;
+  background: rgba(255,255,255,0.8);
+  border: none;
+}
+.jump { margin: auto; }
+</style>
+</head>
+<body>
+
+<!-- ЛОББИ -->
+<div id="menu">
+  <h1>🍄 Mario Game</h1>
+  <button id="playBtn">▶ Играть</button>
+</div>
+
+<!-- ПАУЗА -->
+<div id="pause">
+  <h1>⏸ ПАУЗА</h1>
+  <button id="resumeBtn">▶ Продолжить</button>
+</div>
+
+<canvas id="game"></canvas>
+
+<div class="controls" id="controls">
+  <button id="left">◀</button>
+  <button id="jump" class="jump">▲</button>
+  <button id="right">▶</button>
+</div>
+
+<audio id="music" loop>
+  <source src="https://actions.google.com/sounds/v1/music/marimba_rhythm.ogg">
+</audio>
+
+<script>
+/* ================== DOM ================== */
+const menu = document.getElementById("menu");
+const pauseScreen = document.getElementById("pause");
+const playBtn = document.getElementById("playBtn");
+const resumeBtn = document.getElementById("resumeBtn");
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const controls = document.getElementById("controls");
+const music = document.getElementById("music");
+
+/* ================== CANVAS ================== */
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener("resize", resize);
+
+/* ================== GAME STATE ================== */
+let gameRunning = false;
+let paused = false;
+
+/* ================== CAMERA ================== */
+const camera = { x: 0 };
+
+/* ================== СПРАЙТ ИГРОКА ================== */
+const playerImg = new Image();
+playerImg.src = "sprites/player.png";
+
+let animFrame = 0;
+let animTimer = 0;
+
+/* ================== PLAYER ================== */
+const spawn = { x: 100, y: 100 };
+const player = {
+  x: spawn.x, y: spawn.y,
+  w: 40, h: 50,
+  dx: 0, dy: 0,
+  speed: 5, jump: 15,
+  onGround: false,
+  alive: true,
+  state: "idle" // idle | run | jump
+};
+
+const gravity = 0.8;
+
+/* ================== WORLD ================== */
+const platforms = [
+  { x: 0, y: 400, w: 3000, h: 50 },
+  { x: 400, y: 300, w: 120, h: 20 },
+  { x: 700, y: 250, w: 120, h: 20 }
+];
+
+const enemies = [
+  { x: 900, y: 360, w: 40, h: 40, dir: 1, alive: true }
+];
+
+/* ================== INPUT ================== */
+const keys = {};
+document.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "Escape") togglePause();
+});
+document.addEventListener("keyup", e => keys[e.code] = false);
+
+// mobile
+left.ontouchstart = () => keys["KeyA"] = true;
+left.ontouchend   = () => keys["KeyA"] = false;
+right.ontouchstart= () => keys["KeyD"] = true;
+right.ontouchend  = () => keys["KeyD"] = false;
+jump.ontouchstart = () => keys["Space"] = true;
+jump.ontouchend   = () => keys["Space"] = false;
+
+/* ================== HELPERS ================== */
+function collide(a, b) {
+  return a.x < b.x + b.w &&
+         a.x + a.w > b.x &&
+         a.y < b.y + b.h &&
+         a.y + a.h > b.y;
+}
+
+function respawn() {
+  player.x = spawn.x;
+  player.y = spawn.y;
+  player.dx = player.dy = 0;
+  player.alive = true;
+}
+
+function togglePause() {
+  if (!gameRunning) return;
+  paused = !paused;
+  pauseScreen.style.display = paused ? "flex" : "none";
+  paused ? music.pause() : music.play();
+}
+
+/* ================== UPDATE ================== */
+function update() {
+  if (paused || !player.alive) return;
+
+  player.dx = 0;
+  if (keys["KeyA"]) player.dx = -player.speed;
+  if (keys["KeyD"]) player.dx = player.speed;
+
+  if (keys["Space"] && player.onGround) {
+    player.dy = -player.jump;
+    player.onGround = false;
+  }
+
+  player.dy += gravity;
+  player.x += player.dx;
+  player.y += player.dy;
+
+  player.onGround = false;
+  platforms.forEach(p => {
+    if (collide(player, p) && player.dy > 0) {
+      player.y = p.y - player.h;
+      player.dy = 0;
+      player.onGround = true;
+    }
+  });
+
+  enemies.forEach(e => {
+    if (!e.alive) return;
+    e.x += e.dir * 2;
+    if (collide(player, e)) {
+      if (player.dy > 0) {
+        e.alive = false;
+        player.dy = -8;
+      } else {
+        player.alive = false;
+        setTimeout(respawn, 800);
+      }
+    }
+  });
+
+  camera.x = Math.max(0, player.x - canvas.width / 2);
+
+  // состояние анимации
+  if (!player.onGround) player.state = "jump";
+  else if (player.dx !== 0) player.state = "run";
+  else player.state = "idle";
+}
+
+/* ================== DRAW ================== */
+function drawPlayer() {
+  animTimer++;
+  if (animTimer > 10) {
+    animFrame = (animFrame + 1) % 4;
+    animTimer = 0;
+  }
+
+  let frame = 0;
+  if (player.state === "run") frame = animFrame % 2;
+  if (player.state === "idle") frame = 2;
+  if (player.state === "jump") frame = 3;
+
+  ctx.drawImage(
+    playerImg,
+    frame * 40, 0, 40, 50,
+    player.x, player.y, 40, 50
+  );
+}
+
+function draw() {
+  ctx.fillStyle = "#5c94fc";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(-camera.x, 0);
+
+  ctx.fillStyle = "#3cb371";
+  platforms.forEach(p => ctx.fillRect(p.x, p.y, p.w, p.h));
+
+  ctx.fillStyle = "brown";
+  enemies.forEach(e => e.alive && ctx.fillRect(e.x, e.y, e.w, e.h));
+
+  if (player.alive) drawPlayer();
+
+  ctx.restore();
+}
+
+/* ================== LOOP ================== */
+function loop() {
+  if (gameRunning) {
+    update();
+    draw();
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ================== START ================== */
+playBtn.onclick = () => {
+  menu.style.display = "none";
+  canvas.style.display = "block";
+  controls.style.display = "flex";
+  resize();
+
+  music.volume = 0.4;
+  music.play().catch(()=>{});
+
+  gameRunning = true;
+  loop();
+};
+
+resumeBtn.onclick = togglePause;
+</script>
+</body>
+</html>
